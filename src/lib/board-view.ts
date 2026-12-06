@@ -41,6 +41,23 @@ function isSameKstDay(poll: Poll, today: string): boolean {
   );
 }
 
+/**
+ * 현황판 번호 나열.
+ * 진행 중(live)일 때만 미투표(회색)를 앞에 두고, 그다음 투표한 번호(초록)다.
+ * 각 그룹 안과 그 밖의 화면(입장 전·마감·결과)은 번호 오름차순을 유지한다.
+ * 공유 hook 의 목록은 그대로 두어, 관리자 화면의 인원 수·제외 기능이 번호 순에 의존해도 깨지지 않게 한다.
+ */
+export function sortBoardLamps(lamps: BoardLamp[], phase: BoardView['phase']): BoardLamp[] {
+  return [...lamps].sort((a, b) => {
+    if (phase === 'live') {
+      const aVoted = a.state === 'voted' ? 1 : 0;
+      const bVoted = b.state === 'voted' ? 1 : 0;
+      if (aVoted !== bVoted) return aVoted - bVoted;
+    }
+    return a.badge - b.badge;
+  });
+}
+
 function summarize(
   title: string,
   caption: string,
@@ -49,5 +66,5 @@ function summarize(
   poll: Poll | null,
 ): BoardView {
   const voted = rows.filter((lamp) => lamp.state === 'voted').length;
-  return { title, caption, phase, lamps: rows, voted, total: rows.length, poll };
+  return { title, caption, phase, lamps: sortBoardLamps(rows, phase), voted, total: rows.length, poll };
 }
