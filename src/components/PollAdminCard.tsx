@@ -1,8 +1,10 @@
+import { getPollVerdict, getThreshold, thresholdText } from '../lib/poll-decision';
 import { getPollTotal } from '../lib/poll-utils';
 import type { Poll } from '../types';
 import PollCountdown from './PollCountdown';
 import PollDecisionBadge, { QuorumProgress } from './PollDecisionBadge';
 import ResultsBar from './ResultsBar';
+import RunoffPanel from './RunoffPanel';
 
 const STATUS_COLOR: Record<Poll['status'], string> = {
   waiting: 'bg-primary-soft text-primary',
@@ -25,6 +27,11 @@ interface PollAdminCardProps {
   onClose?: (poll: Poll) => void;
   onDelete: (poll: Poll) => void;
   onToggleResults: (poll: Poll) => void;
+  /** 진행 중 참석 인원(이번 투표에 들어간 번호 수) */
+  liveCount?: number;
+  /** 이 투표의 결선 투표가 이미 있다 */
+  runoffCreated?: boolean;
+  onCreateRunoff?: (poll: Poll, candidates: string[]) => Promise<void>;
 }
 
 export default function PollAdminCard({
@@ -36,8 +43,14 @@ export default function PollAdminCard({
   onClose,
   onDelete,
   onToggleResults,
+  liveCount,
+  runoffCreated = false,
+  onCreateRunoff,
 }: PollAdminCardProps) {
   const total = getPollTotal(poll);
+  const threshold = poll.status === 'waiting' ? null : getThreshold(poll, poll.status === 'active' ? liveCount : undefined);
+  const verdict = poll.status === 'closed' ? getPollVerdict(poll) : null;
+  const canRunoff = verdict && (verdict.kind === 'runoff' || verdict.kind === 'tie') && onCreateRunoff;
 
   return (
     <div className="bg-surface rounded-2xl shadow-sm border border-border overflow-hidden">
@@ -59,6 +72,14 @@ export default function PollAdminCard({
                   : '누구나 참여'}{' '}
               · 총 {total}표
             </p>
+            {threshold && (
+              <p className="text-sm font-semibold text-primary mt-1">{thresholdText(threshold)}</p>
+            )}
+            {verdict && verdict.kind !== 'none' && (
+              <p className={`text-sm font-semibold mt-1 ${verdict.tone === 'pass' ? 'text-primary' : verdict.tone === 'fail' ? 'text-red-600' : 'text-accent'}`}>
+                {verdict.headline}
+              </p>
+            )}
           </div>
           <span className="text-gray-400 mt-1">{expanded ? '▲' : '▼'}</span>
         </div>
@@ -70,6 +91,13 @@ export default function PollAdminCard({
             <PollCountdown poll={poll} />
             {poll.status === 'active' && <QuorumProgress poll={poll} />}
             {poll.status === 'closed' && <PollDecisionBadge poll={poll} />}
+            {canRunoff && verdict && (
+              <RunoffPanel
+                verdict={verdict}
+                created={runoffCreated}
+                onCreate={(candidates) => onCreateRunoff(poll, candidates)}
+              />
+            )}
           </div>
           <div className="pt-4">
             {poll.status === 'closed' ? (

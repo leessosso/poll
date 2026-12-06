@@ -567,6 +567,49 @@ describe('firestore rules', () => {
     await assertFails(getDocs(collection(voter(), 'polls/poll-cap/progress')));
   });
 
+  test('당선 기준·과반 분모·참석 인원·결선 필드는 관리자만 정해진 값으로 쓴다', async () => {
+    const db = admin();
+    const waiting = (overrides = {}) =>
+      pollData({ status: 'waiting', startedAt: null, endsAt: null, castCount: 0, ...overrides });
+    await assertSucceeds(setDoc(doc(db, 'polls/president'), waiting({
+      type: 'choice',
+      options: ['가', '나', '다'],
+      passRatio: null,
+      winRule: 'majority',
+      majorityBase: 'attendees',
+    })));
+    await assertSucceeds(setDoc(doc(db, 'polls/runoff'), waiting({
+      type: 'choice',
+      options: ['가', '나'],
+      winRule: 'plurality',
+      majorityBase: 'attendees',
+      runoffOf: 'president',
+    })));
+    await assertSucceeds(setDoc(doc(db, 'polls/single'), waiting({ majorityBase: 'excludeAbstain' })));
+    await assertFails(setDoc(doc(db, 'polls/bad-rule'), waiting({ winRule: 'unanimous' })));
+    await assertFails(setDoc(doc(db, 'polls/bad-base'), waiting({ majorityBase: 'everyone' })));
+    await assertFails(setDoc(doc(db, 'polls/bad-count'), waiting({ attendeeCount: -1 })));
+    await assertFails(setDoc(doc(db, 'polls/bad-count2'), waiting({ attendeeCount: '120' })));
+    await assertFails(setDoc(doc(db, 'polls/bad-runoff'), waiting({ runoffOf: 7 })));
+    await assertFails(setDoc(doc(voter(), 'polls/by-voter'), waiting({ winRule: 'majority' })));
+
+    // 수정 화면은 선택 투표가 아니면 winRule 을 null 로 쓴다
+    await assertSucceeds(updateDoc(doc(db, 'polls/single'), { winRule: null, majorityBase: 'attendees' }));
+
+    // 마감 때 참석 인원을 굳힌다. 투표자는 고치지 못한다.
+    await seed(async (raw) => {
+      await setDoc(doc(raw, 'polls/live'), pollData({ majorityBase: 'attendees' }));
+    });
+    await assertFails(updateDoc(doc(voter(), 'polls/live'), { attendeeCount: 3 }));
+    await assertSucceeds(updateDoc(doc(db, 'polls/live'), {
+      status: 'closed',
+      closedAt: Date.now(),
+      castCount: 120,
+      attendeeCount: 120,
+    }));
+    await assertFails(updateDoc(doc(db, 'polls/live'), { attendeeCount: 1.5 }));
+  });
+
   test('마감된 예전 투표의 castCount 는 투표 문서에서 그대로 읽힌다', async () => {
     await seed(async (db) => {
       await setDoc(doc(db, 'polls/old-closed'), pollData({

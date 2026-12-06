@@ -130,7 +130,8 @@ service cloud.firestore {
         'title', 'type', 'options', 'status', 'createdAt', 'showResults',
         'eligibilityMode', 'allowAbstain', 'eventId', 'durationSeconds',
         'startedAt', 'endsAt', 'closedAt', 'quorumTarget', 'passRatio', 'castCount',
-        'expectedCount', 'results', 'meetingId'
+        'expectedCount', 'results', 'meetingId',
+        'winRule', 'majorityBase', 'attendeeCount', 'runoffOf'
       ]);
     }
 
@@ -148,6 +149,18 @@ service cloud.firestore {
     // 이미 있는 results 는 그대로 둔다. 새로 넣거나 숫자를 고치는 쓰기는 거부한다.
     function resultsFrozen() {
       return resource.data.get('results', null) == request.resource.data.get('results', null);
+    }
+
+    // 당선·가결 기준. 없거나 null 이면 예전 동작이다.
+    function electionFieldsOk(data) {
+      return (!data.keys().hasAny(['winRule']) || data.winRule == null
+          || data.winRule in ['plurality', 'majority'])
+        && (!data.keys().hasAny(['majorityBase']) || data.majorityBase == null
+          || data.majorityBase in ['attendees', 'excludeAbstain'])
+        && (!data.keys().hasAny(['attendeeCount']) || data.attendeeCount == null
+          || (data.attendeeCount is int && data.attendeeCount >= 0 && data.attendeeCount <= 100000))
+        && (!data.keys().hasAny(['runoffOf']) || data.runoffOf == null
+          || (data.runoffOf is string && data.runoffOf.size() > 0 && data.runoffOf.size() <= 128));
     }
 
     function optionalNumber(data, key) {
@@ -180,7 +193,8 @@ service cloud.firestore {
         && optionalNumber(data, 'endsAt')
         && optionalNumber(data, 'closedAt')
         && optionalNumber(data, 'quorumTarget')
-        && optionalNumber(data, 'passRatio');
+        && optionalNumber(data, 'passRatio')
+        && electionFieldsOk(data);
     }
 
     function validStatusMove() {

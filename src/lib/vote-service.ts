@@ -23,7 +23,8 @@ import {
 } from './claim-badge';
 import { MEETING_PUBLIC_DOC, ROOM_CODE_LENGTH, checkinId, entryCodeHash, lampId } from './meeting';
 import { getDefaultDurationSeconds, getOptions } from './poll-utils';
-import type { AttendanceSession, Poll, RosterClaim, Voter, VoterSession } from '../types';
+import { runoffTitle } from './poll-decision';
+import type { AttendanceSession, MajorityBase, Poll, RosterClaim, Voter, VoterSession, WinRule } from '../types';
 
 const DEFAULT_EVENT_ID = 'elder-vote';
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
@@ -268,6 +269,8 @@ export async function finalizePoll(poll: Poll): Promise<void> {
     const updates: Record<string, unknown> = {
       status: 'closed',
       closedAt: now,
+      // 참석 인원: 투표한 사람 + 끝까지 투표하지 않아 기권 처리된 사람. 제외한 번호는 빠진다.
+      attendeeCount: base + stillPending.length,
       // 마감 한 번만 투표 문서에 총원을 굳힌다. 진행 중에는 progress 만 오른다.
       castCount: base + abstain,
     };
@@ -278,6 +281,72 @@ export async function finalizePoll(poll: Poll): Promise<void> {
       tx.update(tallyRef(poll.id), { 'counts.기권': increment(abstain) });
     }
     tx.update(pollRef, updates);
+  });
+}
+
+export interface NewPollFields {
+  title: string;
+  type: Poll['type'];
+  options: string[];
+  eligibilityMode: Poll['eligibilityMode'];
+  allowAbstain: boolean;
+  eventId: string;
+  durationSeconds: number;
+  quorumTarget?: number;
+  passRatio?: number;
+  winRule?: WinRule;
+  majorityBase?: MajorityBase;
+  runoffOf?: string;
+}
+
+/** 대기 투표와 빈 집계·진행 문서를 한 번에 만든다. */
+export async function createPoll(fields: NewPollFields): Promise<string> {
+  const pollRef = doc(collection(db, 'polls'));
+  const batch = writeBatch(db);
+  const data: Record<string, unknown> = {
+    title: fields.title,
+    type: fields.type,
+    options: fields.options,
+    eligibilityMode: fields.eligibilityMode,
+    allowAbstain: fields.allowAbstain,
+    eventId: fields.eventId,
+    durationSeconds: fields.durationSeconds,
+    status: 'waiting',
+    createdAt: Date.now(),
+    showResults: false,
+    castCount: 0,
+  };
+  if (typeof fields.quorumTarget === 'number') data.quorumTarget = fields.quorumTarget;
+  if (typeof fields.passRatio === 'number') data.passRatio = fields.passRatio;
+  if (fields.winRule) data.winRule = fields.winRule;
+  if (fields.majorityBase) data.majorityBase = fields.majorityBase;
+  if (fields.runoffOf) data.runoffOf = fields.runoffOf;
+  batch.set(pollRef, data);
+  batch.set(doc(db, 'polls', pollRef.id, 'tally', 'current'), {
+    counts: Object.fromEntries(fields.options.map((option) => [option, 0])),
+  });
+  batch.set(progressRef(pollRef.id), { castCount: 0 });
+  applyBoardMode(batch, 'results');
+  await batch.commit();
+  return pollRef.id;
+}
+
+/** 과반 미달·동점 투표에서 고른 후보로 결선 투표(최다 득표)를 대기 상태로 만든다. */
+export async function createRunoffPoll(source: Poll, candidates: string[]): Promise<string> {
+  const options = [...new Set(candidates.map((c) => c.trim()).filter(Boolean))];
+  if (options.length < 2) throw new Error('결선 후보는 2명 이상이어야 해요.');
+  return createPoll({
+    title: runoffTitle(source.title),
+    type: 'choice',
+    options,
+    eligibilityMode: source.eligibilityMode,
+    allowAbstain: source.allowAbstain,
+    eventId: source.eventId ?? '',
+    durationSeconds: getDefaultDurationSeconds(source),
+    quorumTarget: source.quorumTarget,
+    winRule: 'plurality',
+    majorityBase: source.majorityBase ?? 'attendees',
+    runoffOf: source.id,
   });
 }
 
