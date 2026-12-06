@@ -7,9 +7,11 @@ interface RosterClaimGateProps {
   /** 관리자가 새 모임을 시작해 입장이 열려 있는지 */
   meetingOpen: boolean;
   onClaimed: (claim: RosterClaim) => void;
+  /** 이 기기가 받았다가 서버에서 사라진 이전 번호. 있으면 안내자에게 알리도록 안내한다. */
+  lostBadge?: number | null;
 }
 
-export default function RosterClaimGate({ meetingOpen, onClaimed }: RosterClaimGateProps) {
+export default function RosterClaimGate({ meetingOpen, onClaimed, lostBadge }: RosterClaimGateProps) {
   const [roomCode, setRoomCode] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -48,6 +50,12 @@ export default function RosterClaimGate({ meetingOpen, onClaimed }: RosterClaimG
         화면에 나온 입장 코드 6자리를 입력하면 이번 모임 투표에 입장합니다.
         비밀투표로 진행되며, 누가 무엇을 선택했는지는 저장되지 않습니다.
       </p>
+      {lostBadge ? (
+        <p className="text-sm text-amber-700 bg-amber-50 rounded-xl px-4 py-3 mb-4 leading-relaxed">
+          연결이 끊겨 이전 번호 {lostBadge}번이 풀렸습니다. 다시 입장하면 새 번호가 나옵니다.
+          안내자에게 이전 번호 {lostBadge}번을 알려 주세요.
+        </p>
+      ) : null}
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <label htmlFor="room-code" className="block text-sm font-medium text-gray-700 mb-1">
