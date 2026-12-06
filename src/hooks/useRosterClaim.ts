@@ -2,7 +2,14 @@ import { useEffect, useState } from 'react';
 import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db } from '../lib/firebase';
 import { checkinId } from '../lib/meeting';
-import { clearRosterClaim, loadRosterClaim, storeRosterClaim } from '../lib/session-storage';
+import {
+  clearLostBadge,
+  clearRosterClaim,
+  loadLostBadge,
+  loadRosterClaim,
+  storeLostBadge,
+  storeRosterClaim,
+} from '../lib/session-storage';
 import { useCurrentMeeting } from './useCurrentMeeting';
 import type { RosterClaim } from '../types';
 
@@ -12,6 +19,8 @@ interface UseRosterClaimResult {
   meetingOpen: boolean;
   /** 저장된 입장이 지난 모임 것이라 해제됐는지. 다음 투표 안내를 보여 줄 때 쓴다. */
   clearedStaleClaim: boolean;
+  /** 이 기기가 받았던 번호가 서버에서 사라진 경우의 이전 번호. 안내자에게 알릴 수 있게 보여 준다. */
+  lostBadge: number | null;
   saveClaim: (claim: RosterClaim) => void;
   clearClaim: () => void;
 }
@@ -41,6 +50,7 @@ export function useRosterClaim(): UseRosterClaimResult {
   const { meetingId, loading: meetingLoading } = useCurrentMeeting();
   const [state, setState] = useState<ClaimState>(() => ({ claim: loadRosterClaim(), checkedKey: null }));
   const [clearedStaleClaim, setClearedStaleClaim] = useState(false);
+  const [lostBadge, setLostBadge] = useState<number | null>(() => loadLostBadge());
   const uid = auth.currentUser?.uid ?? '';
   const stored = state.claim;
   const current = stored && stored.meetingId === meetingId ? stored : null;
@@ -61,6 +71,12 @@ export function useRosterClaim(): UseRosterClaimResult {
       (snap) => {
         const data = snap.exists() ? snap.data() : null;
         if (!data || data.revoked !== false) {
+          // 저장된 입장의 uid 가 지금 로그인과 다르면 로그인이 풀려 새 계정이 된 것이다. 옛 번호는 서버에 남아 있을 수 있다.
+          const previous = loadRosterClaim();
+          if (previous?.badge && previous.meetingId === meetingId && previous.voterId !== uid) {
+            storeLostBadge(previous.badge);
+            setLostBadge(previous.badge);
+          }
           clearRosterClaim();
           setState({ claim: null, checkedKey: expectedKey });
           return;
@@ -72,6 +88,8 @@ export function useRosterClaim(): UseRosterClaimResult {
           return;
         }
         storeRosterClaim(next);
+        clearLostBadge();
+        setLostBadge(null);
         setClearedStaleClaim(false);
         setState({ claim: next, checkedKey: expectedKey });
       },
@@ -84,6 +102,8 @@ export function useRosterClaim(): UseRosterClaimResult {
 
   const saveClaim = (next: RosterClaim) => {
     storeRosterClaim(next);
+    clearLostBadge();
+    setLostBadge(null);
     setClearedStaleClaim(false);
     setState((prev) => ({ claim: next, checkedKey: prev.checkedKey }));
   };
@@ -104,6 +124,7 @@ export function useRosterClaim(): UseRosterClaimResult {
     ready,
     meetingOpen: Boolean(meetingId),
     clearedStaleClaim,
+    lostBadge,
     saveClaim,
     clearClaim,
   };

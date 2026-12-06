@@ -43,7 +43,7 @@ function VoterScreen() {
   const { sessionId } = useParams();
   const { polls, loading } = usePolls('voter', { tallyScope: 'none' });
   const { session, loading: sessionLoading, error: sessionError } = useVoterSession(sessionId);
-  const { claim, ready: claimReady, meetingOpen, clearedStaleClaim, saveClaim, clearClaim } = useRosterClaim();
+  const { claim, ready: claimReady, meetingOpen, clearedStaleClaim, lostBadge, saveClaim, clearClaim } = useRosterClaim();
   const { votingFor, error: voteError, handleVote } = useVote();
   const [confirmingExit, setConfirmingExit] = useState(false);
   const [exiting, setExiting] = useState(false);
@@ -127,6 +127,9 @@ function VoterScreen() {
               <Link to="/board" target="_blank" rel="noreferrer" className="text-sm font-medium text-primary">
                 현황판에서 이 번호를 확인하세요
               </Link>
+              <p className="text-xs text-gray-400 mt-1 leading-snug">
+                연결이 끊겨 다시 입장하면 새 번호가 나옵니다. 이전 번호를 안내자에게 알려 주세요.
+              </p>
             </div>
             <p className="text-4xl font-bold tabular-nums text-primary">{claim.badge}</p>
           </div>
@@ -138,7 +141,7 @@ function VoterScreen() {
             <p className="text-gray-500 font-medium">입장 정보를 확인 중입니다</p>
           </div>
         ) : needsRosterClaim && !claim ? (
-          <RosterClaimGate meetingOpen={meetingOpen} onClaimed={saveClaim} />
+          <RosterClaimGate meetingOpen={meetingOpen} onClaimed={saveClaim} lostBadge={lostBadge} />
         ) : activePoll && requiresRoster && participation === 'loading' ? (
           <div className="bg-surface rounded-2xl p-8 text-center shadow-sm border border-border">
             <p className="text-gray-500 font-medium">투표 대상 여부를 확인 중입니다</p>

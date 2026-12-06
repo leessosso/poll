@@ -61,3 +61,19 @@ export function clearRosterClaim(): void {
   localStorage.removeItem(ROSTER_CLAIM_KEY);
   sessionStorage.removeItem(ROSTER_CLAIM_KEY);
 }
+
+const LOST_BADGE_KEY = 'church_vote_lost_badge';
+
+/** 이 기기가 예전에 받았던 번호가 서버에서 사라졌을 때(로그인이 풀려 다른 기기로 취급된 경우) 그 번호를 기억해 안내에 쓴다. */
+export function loadLostBadge(): number | null {
+  const raw = Number(localStorage.getItem(LOST_BADGE_KEY));
+  return Number.isInteger(raw) && raw > 0 ? raw : null;
+}
+
+export function storeLostBadge(badge: number): void {
+  localStorage.setItem(LOST_BADGE_KEY, String(badge));
+}
+
+export function clearLostBadge(): void {
+  localStorage.removeItem(LOST_BADGE_KEY);
+}
