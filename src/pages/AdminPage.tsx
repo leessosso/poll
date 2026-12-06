@@ -346,7 +346,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
               onToggleResults={toggleResults}
             />
             <div className="mt-3">
-              <PollParticipationPanel poll={activePoll} boardLamps={boardLamps} />
+              <PollParticipationPanel poll={activePoll} boardLamps={boardLamps} checkins={checkins} />
             </div>
           </section>
         )}

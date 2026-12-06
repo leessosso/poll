@@ -1,21 +1,56 @@
 import { useState } from 'react';
 import { usePollParticipation, type SharedBoardLamps } from '../hooks/usePollParticipation';
+import type { RosterCheckin } from '../hooks/useMeetingCheckins';
+import { releaseMeetingCheckin } from '../lib/vote-service';
 import type { Poll } from '../types';
 
 interface PollParticipationPanelProps {
   poll: Poll;
   /** 관리자 화면의 현황판 번호. 있으면 현장 입장 투표는 participation 을 따로 구독하지 않는다. */
   boardLamps?: SharedBoardLamps;
+  /** 이번 모임의 활성 입장. 있으면 미참여 번호 옆에 '제외' 버튼을 보여 준다(연결이 끊겨 남은 번호 정리용). */
+  checkins?: RosterCheckin[];
 }
 
-export default function PollParticipationPanel({ poll, boardLamps }: PollParticipationPanelProps) {
+/** 미참여 번호 행의 id(lamp_N)에서 번호를 꺼낸다. */
+function badgeFromParticipantId(id: string): number | null {
+  const match = /^lamp_(\d+)$/.exec(id);
+  return match ? Number(match[1]) : null;
+}
+
+export default function PollParticipationPanel({ poll, boardLamps, checkins }: PollParticipationPanelProps) {
   const { pending, completed, participants, loading } = usePollParticipation(poll, boardLamps);
   const [showCompleted, setShowCompleted] = useState(false);
+  const [releasingBadge, setReleasingBadge] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tone: 'ok' | 'error' } | null>(null);
   const total = participants.length;
   const completedCount = completed.length;
   const percent = total > 0 ? Math.round((completedCount / total) * 100) : 0;
 
   if (poll.eligibilityMode !== 'attendance' && poll.eligibilityMode !== 'roster') return null;
+
+  const canExclude = poll.eligibilityMode === 'roster' && poll.status === 'active' && Boolean(checkins);
+
+  const excludeBadge = async (badge: number) => {
+    const checkin = checkins?.find((row) => row.badge === badge);
+    if (!checkin) {
+      setNotice({ text: `${badge}번 입장 정보를 찾지 못했습니다. 아래 '현장 입장' 목록에서 확인해 주세요.`, tone: 'error' });
+      return;
+    }
+    if (!confirm(`${badge}번을 이번 투표에서 제외할까요?\n이 번호의 입장이 해제되고 현황판에서 사라집니다. 연결이 끊겨 새 번호로 다시 입장한 사람의 이전 번호를 정리할 때 쓰세요.`)) {
+      return;
+    }
+    setReleasingBadge(badge);
+    setNotice(null);
+    try {
+      await releaseMeetingCheckin(checkin.id, checkin.voterId, checkin.badge, poll);
+      setNotice({ text: `${badge}번을 제외했습니다.`, tone: 'ok' });
+    } catch (err) {
+      setNotice({ text: err instanceof Error ? err.message : '제외하지 못했습니다.', tone: 'error' });
+    } finally {
+      setReleasingBadge(null);
+    }
+  };
 
   return (
     <div className="bg-surface rounded-2xl shadow-sm border border-border p-5 space-y-4">
@@ -49,11 +84,24 @@ export default function PollParticipationPanel({ poll, boardLamps }: PollPartici
           <p className="text-sm font-semibold text-gray-700 mb-2">미참여 ({pending.length}명)</p>
           <div className="max-h-48 overflow-y-auto rounded-lg border border-gray-100 divide-y divide-gray-100">
             {pending.map((person) => (
-              <div key={person.id} className="px-3 py-2 text-sm text-gray-700">
-                {person.voterName}
+              <div key={person.id} className="px-3 py-2 text-sm text-gray-700 flex items-center justify-between gap-2">
+                <span>{person.voterName}</span>
+                {canExclude && badgeFromParticipantId(person.id) !== null && (
+                  <button
+                    type="button"
+                    onClick={() => void excludeBadge(badgeFromParticipantId(person.id) as number)}
+                    disabled={releasingBadge !== null}
+                    className="text-xs text-red-500 disabled:opacity-40"
+                  >
+                    {releasingBadge === badgeFromParticipantId(person.id) ? '제외 중...' : '제외'}
+                  </button>
+                )}
               </div>
             ))}
           </div>
+          {notice && (
+            <p className={`text-xs mt-2 ${notice.tone === 'ok' ? 'text-green-600' : 'text-red-500'}`}>{notice.text}</p>
+          )}
         </div>
       )}
 

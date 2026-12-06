@@ -127,6 +127,9 @@ function VoterScreen() {
               <Link to="/board" target="_blank" rel="noreferrer" className="text-sm font-medium text-primary">
                 현황판에서 이 번호를 확인하세요
               </Link>
+              <p className="text-xs text-gray-400 mt-1 leading-snug">
+                연결이 끊겨 다시 입장하면 새 번호가 나옵니다. 이전 번호를 안내자에게 알려 주세요.
+              </p>
             </div>
             <p className="text-4xl font-bold tabular-nums text-primary">{claim.badge}</p>
           </div>
