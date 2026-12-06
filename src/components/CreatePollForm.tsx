@@ -1,8 +1,16 @@
 import { useState } from 'react';
-import { collection, doc, updateDoc, writeBatch } from 'firebase/firestore';
-import { applyBoardMode } from '../lib/board-state';
+import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
-import type { EligibilityMode, Poll, PollType } from '../types';
+import {
+  CHOICE_OPTIONS_TOO_FEW,
+  MIN_CHOICE_OPTIONS,
+  POLL_PRESETS,
+  finalizeChoiceOptions,
+  type PollPreset,
+  type PollPresetId,
+} from '../lib/poll-form';
+import { createPoll } from '../lib/vote-service';
+import type { EligibilityMode, MajorityBase, Poll, PollType, WinRule } from '../types';
 
 interface CreatePollFormProps {
   onClose: () => void;
@@ -14,9 +22,8 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
 
   const [title, setTitle] = useState(editPoll?.title ?? '');
   const [type, setType] = useState<PollType>(editPoll?.type ?? 'yesno');
-  const [eligibilityMode, setEligibilityMode] = useState<EligibilityMode>(
-    editPoll?.eligibilityMode ?? 'roster',
-  );
+  // 새 투표는 입장 코드(roster)만 만든다. 예전에 만든 open/attendance 투표는 수정 시 방식을 유지한다.
+  const eligibilityMode: EligibilityMode = editPoll?.eligibilityMode ?? 'roster';
   const [allowAbstain, setAllowAbstain] = useState(editPoll?.allowAbstain ?? true);
   const [eventId, setEventId] = useState(editPoll?.eventId ?? 'elder-vote');
   const [durationMinutes, setDurationMinutes] = useState(
@@ -32,18 +39,43 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
   const [passPercent, setPassPercent] = useState(
     editPoll?.passRatio ? String(Math.round(editPoll.passRatio * 100)) : '50',
   );
+  const [winRule, setWinRule] = useState<WinRule>(editPoll?.winRule ?? 'plurality');
+  // 새 투표는 참석 인원 기준(기권·미투표는 반대). 필드가 없는 예전 투표는 기권 제외를 유지한다.
+  const [majorityBase, setMajorityBase] = useState<MajorityBase>(
+    editPoll ? (editPoll.majorityBase ?? 'excludeAbstain') : 'attendees',
+  );
+  const [presetId, setPresetId] = useState<PollPresetId | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const applyPreset = (preset: PollPreset) => {
+    setPresetId(preset.id);
+    setType(preset.type);
+    setWinRule(preset.winRule);
+    setMajorityBase(preset.majorityBase);
+    setPassPercent(String(preset.passPercent));
+    setUseQuorum(false);
+    if (!title.trim() && preset.id === 'president') setTitle('회장 선출');
+  };
+  const activePreset = POLL_PRESETS.find((preset) => preset.id === presetId);
+  const showsBase = type === 'yesno' || winRule === 'majority';
   const [error, setError] = useState('');
 
   const addOption = () => setOptions([...options, '']);
-  const removeOption = (i: number) => setOptions(options.filter((_, idx) => idx !== i));
+  const removeOption = (i: number) => {
+    if (options.length <= MIN_CHOICE_OPTIONS) return;
+    setOptions(options.filter((_, idx) => idx !== i));
+  };
   const updateOption = (i: number, val: string) =>
     setOptions(options.map((o, idx) => (idx === i ? val : o)));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    if (type === 'choice' && options.some((o) => !o.trim())) return;
+    const choiceOptions = type === 'choice' ? finalizeChoiceOptions(options) : [];
+    if (type === 'choice' && choiceOptions.length < MIN_CHOICE_OPTIONS) {
+      setError(CHOICE_OPTIONS_TOO_FEW);
+      return;
+    }
 
     setLoading(true);
     setError('');
@@ -54,7 +86,7 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
           ? nextAllowAbstain
             ? ['찬성', '반대', '기권']
             : ['찬성', '반대']
-          : options.map((o) => o.trim());
+          : choiceOptions;
       const durationSeconds = durationMinutes * 60;
       const parsedQuorum = useQuorum ? Number(quorumTarget) : 0;
       const parsedPassRatio = Number(passPercent) / 100;
@@ -66,6 +98,10 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
           quorumFields.quorumTarget = parsedQuorum;
         }
       }
+      const ruleFields = {
+        winRule: type === 'choice' ? winRule : undefined,
+        majorityBase,
+      };
 
       if (isEdit && editPoll) {
         await updateDoc(doc(db, 'polls', editPoll.id), {
@@ -78,11 +114,11 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
           durationSeconds,
           quorumTarget: quorumFields.quorumTarget ?? null,
           passRatio: quorumFields.passRatio ?? null,
+          winRule: ruleFields.winRule ?? null,
+          majorityBase: ruleFields.majorityBase,
         });
       } else {
-        const pollRef = doc(collection(db, 'polls'));
-        const batch = writeBatch(db);
-        batch.set(pollRef, {
+        await createPoll({
           title: title.trim(),
           type,
           options: finalOptions,
@@ -90,18 +126,9 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
           allowAbstain: nextAllowAbstain,
           eventId: eligibilityMode === 'attendance' ? eventId.trim() : '',
           durationSeconds,
-          status: 'waiting',
-          createdAt: Date.now(),
-          showResults: false,
-          castCount: 0,
           ...quorumFields,
+          ...ruleFields,
         });
-        batch.set(doc(db, 'polls', pollRef.id, 'tally', 'current'), {
-          counts: Object.fromEntries(finalOptions.map((option) => [option, 0])),
-        });
-        batch.set(doc(db, 'polls', pollRef.id, 'progress', 'current'), { castCount: 0 });
-        applyBoardMode(batch, 'results');
-        await batch.commit();
       }
       onClose();
     } catch (err: unknown) {
@@ -133,47 +160,35 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
             />
           </div>
 
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">참여 방식</label>
-            <div className="grid grid-cols-1 gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setEligibilityMode('roster');
-                  setAllowAbstain(true);
-                }}
-                className={`py-2.5 rounded-lg text-sm font-medium border transition-colors ${
-                  eligibilityMode === 'roster'
-                    ? 'bg-primary-soft text-primary border-primary/25'
-                    : 'bg-surface text-muted border-border'
-                }`}
-              >
-                현장 입장 (입장 코드)
-              </button>
-              <button
-                type="button"
-                onClick={() => setEligibilityMode('open')}
-                className={`py-2.5 rounded-lg text-sm font-medium border transition-colors ${
-                  eligibilityMode === 'open'
-                    ? 'bg-primary-soft text-primary border-primary/25'
-                    : 'bg-surface text-muted border-border'
-                }`}
-              >
-                누구나 참여 가능 (기존 방식)
-              </button>
-              <button
-                type="button"
-                onClick={() => { setEligibilityMode('attendance'); setAllowAbstain(true); }}
-                className={`py-2.5 rounded-lg text-sm font-medium border transition-colors ${
-                  eligibilityMode === 'attendance'
-                    ? 'bg-primary-soft text-primary border-primary/25'
-                    : 'bg-surface text-muted border-border'
-                }`}
-              >
-                QR 출석 인증 필요 (장로 선출)
-              </button>
+          {!isEdit && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">빠른 설정</label>
+              <div className="grid grid-cols-2 gap-2">
+                {POLL_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => applyPreset(preset)}
+                    className={`min-h-11 rounded-lg px-2 py-2 text-sm font-medium border transition-colors ${
+                      presetId === preset.id
+                        ? 'bg-primary text-white border-primary'
+                        : 'bg-surface text-primary border-primary/25 hover:bg-primary-soft'
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+              {activePreset?.hint && <p className="mt-1 text-xs text-gray-500">{activePreset.hint}</p>}
             </div>
-          </div>
+          )}
+
+          {isEdit && eligibilityMode !== 'roster' && (
+            <p className="text-sm text-gray-500">
+              이 투표는 {eligibilityMode === 'attendance' ? 'QR 출석 인증' : '누구나 참여'} 방식입니다.
+              새 투표는 입장 코드 방식으로만 만들 수 있어요.
+            </p>
+          )}
 
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">투표 유형</label>
@@ -258,11 +273,47 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/35"
                   />
                   <p className="text-xs text-gray-400 mt-1">
-                    기권을 제외한 찬성/반대 중 찬성 비율이 이 값 이상이면 가결로 표시됩니다. 기본 50%(과반).
+                    50은 과반(절반 초과), 67은 2/3(올림)입니다.
                   </p>
                 </div>
               </div>
             </>
+          )}
+
+          {type === 'choice' && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">당선 기준</label>
+              <Segment
+                value={winRule}
+                onChange={setWinRule}
+                items={[
+                  { value: 'plurality', label: '최다 득표' },
+                  { value: 'majority', label: '과반 필요' },
+                ]}
+              />
+              {winRule === 'majority' && (
+                <p className="text-xs text-gray-400 mt-1">과반 득표자가 없으면 마감 후 결선 투표를 만들 수 있어요.</p>
+              )}
+            </div>
+          )}
+
+          {showsBase && (
+            <div>
+              <label className="block text-sm font-medium text-gray-700 mb-1">과반 계산</label>
+              <Segment
+                value={majorityBase}
+                onChange={setMajorityBase}
+                items={[
+                  { value: 'attendees', label: '참석 인원 기준' },
+                  { value: 'excludeAbstain', label: '기권 제외' },
+                ]}
+              />
+              <p className="text-xs text-gray-400 mt-1">
+                {majorityBase === 'attendees'
+                  ? '시작할 때 입장한 전원이 분모예요. 기권·미투표는 반대로 셉니다.'
+                  : '기권을 뺀 표만으로 계산합니다.'}
+              </p>
+            </div>
           )}
 
           {eligibilityMode === 'roster' && (
@@ -310,20 +361,20 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
               <label className="block text-sm font-medium text-gray-700 mb-2">선택지</label>
               <div className="space-y-2">
                 {options.map((opt, i) => (
-                  <div key={i} className="flex gap-2">
+                  <div key={i} className="flex items-center gap-2">
                     <input
                       type="text"
                       value={opt}
                       onChange={(e) => updateOption(i, e.target.value)}
                       placeholder={`선택지 ${i + 1}`}
-                      className="flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/35"
-                      required
+                      className="min-w-0 flex-1 border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/35"
                     />
-                    {options.length > 2 && (
+                    {options.length > MIN_CHOICE_OPTIONS && (
                       <button
                         type="button"
                         onClick={() => removeOption(i)}
-                        className="text-red-400 hover:text-red-600 px-2"
+                        aria-label={`${i + 1}번 선택지 삭제`}
+                        className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-base font-semibold text-red-600"
                       >
                         ✕
                       </button>
@@ -338,6 +389,9 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
               >
                 + 선택지 추가
               </button>
+              <p className="mt-1 text-xs text-gray-400">
+                빈 선택지는 만들 때 빠집니다. 선택지는 2개 이상이어야 합니다.
+              </p>
             </div>
           )}
 
@@ -366,6 +420,33 @@ export default function CreatePollForm({ onClose, editPoll }: CreatePollFormProp
           </div>
         </form>
       </div>
+    </div>
+  );
+}
+
+function Segment<T extends string>({
+  value,
+  onChange,
+  items,
+}: {
+  value: T;
+  onChange: (next: T) => void;
+  items: Array<{ value: T; label: string }>;
+}) {
+  return (
+    <div className="flex gap-2">
+      {items.map((item) => (
+        <button
+          key={item.value}
+          type="button"
+          onClick={() => onChange(item.value)}
+          className={`flex-1 min-h-11 py-2 rounded-lg text-sm font-medium border transition-colors ${
+            value === item.value ? 'bg-primary-soft text-primary border-primary/25' : 'bg-surface text-muted border-border'
+          }`}
+        >
+          {item.label}
+        </button>
+      ))}
     </div>
   );
 }

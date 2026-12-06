@@ -32,5 +32,10 @@ export function mapPoll(doc: QueryDocumentSnapshot<DocumentData>): Poll {
     closedAt: data.closedAt,
     quorumTarget: typeof data.quorumTarget === 'number' ? data.quorumTarget : undefined,
     passRatio: typeof data.passRatio === 'number' ? data.passRatio : undefined,
+    winRule: data.winRule === 'plurality' || data.winRule === 'majority' ? data.winRule : undefined,
+    majorityBase:
+      data.majorityBase === 'attendees' || data.majorityBase === 'excludeAbstain' ? data.majorityBase : undefined,
+    attendeeCount: typeof data.attendeeCount === 'number' ? data.attendeeCount : undefined,
+    runoffOf: typeof data.runoffOf === 'string' ? data.runoffOf : undefined,
   };
 }

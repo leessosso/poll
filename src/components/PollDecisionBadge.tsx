@@ -1,47 +1,31 @@
-import { getPollDecision, getPollTotal, getQuorumStatus } from '../lib/poll-utils';
+import { getPollVerdict } from '../lib/poll-decision';
+import { getPollTotal, getQuorumStatus } from '../lib/poll-utils';
 import type { Poll } from '../types';
 
 interface PollDecisionBadgeProps {
   poll: Poll;
+  /** 진행 중 참석 인원(현황판 번호 수). 마감 투표는 attendeeCount 를 쓴다. */
+  liveCount?: number;
 }
 
-/** 찬반 투표 마감 후 정족수/가결 여부를 뱃지로 보여준다. quorumTarget/passRatio가 설정되지 않았으면 아무것도 표시하지 않는다. */
-export default function PollDecisionBadge({ poll }: PollDecisionBadgeProps) {
-  if (poll.type !== 'yesno') return null;
-  if (!poll.quorumTarget && !poll.passRatio) return null;
-
-  const result = getPollDecision(poll);
-
-  if (result.decision === 'quorum-not-met') {
-    return (
-      <div className="bg-yellow-50 border border-yellow-200 rounded-xl px-4 py-3 text-center">
-        <p className="text-yellow-700 font-bold">정족수 미달</p>
-        <p className="text-yellow-600 text-xs mt-1">
-          참여 {result.total}명 / 정족수 {result.quorumTarget}명
-        </p>
-      </div>
-    );
-  }
-
-  if (result.decision === 'passed' || result.decision === 'rejected') {
-    const passed = result.decision === 'passed';
-    return (
-      <div
-        className={`rounded-xl px-4 py-3 text-center border ${
-          passed ? 'bg-primary-soft border-primary/20' : 'bg-red-50 border-red-200'
-        }`}
-      >
-        <p className={`font-bold ${passed ? 'text-primary' : 'text-red-600'}`}>
-          {passed ? '가결' : '부결'}
-        </p>
-        <p className={`text-xs mt-1 ${passed ? 'text-primary/80' : 'text-red-400'}`}>
-          찬성 {result.approveCount} · 반대 {result.rejectCount} · 기준 {Math.round(result.passRatio * 100)}%
-        </p>
-      </div>
-    );
-  }
-
-  return null;
+/** 마감 후 당선·가결 판정. 기준이 없는 예전 투표는 아무것도 표시하지 않는다. */
+export default function PollDecisionBadge({ poll, liveCount }: PollDecisionBadgeProps) {
+  const verdict = getPollVerdict(poll, liveCount);
+  if (verdict.kind === 'none') return null;
+  const box =
+    verdict.tone === 'pass'
+      ? 'bg-primary-soft border-primary/20'
+      : verdict.tone === 'fail'
+        ? 'bg-red-50 border-red-200'
+        : 'bg-accent/10 border-accent/30';
+  const head = verdict.tone === 'pass' ? 'text-primary' : verdict.tone === 'fail' ? 'text-red-600' : 'text-accent';
+  const sub = verdict.tone === 'pass' ? 'text-primary/80' : verdict.tone === 'fail' ? 'text-red-500' : 'text-gray-600';
+  return (
+    <div className={`rounded-xl px-4 py-3 text-center border ${box}`}>
+      <p className={`font-bold ${head}`}>{verdict.headline}</p>
+      <p className={`text-xs mt-1 break-keep ${sub}`}>{verdict.detail}</p>
+    </div>
+  );
 }
 
 /** 진행 중인 투표의 정족수 충족 현황을 실시간으로 보여준다 (선택 내용은 노출하지 않음). */

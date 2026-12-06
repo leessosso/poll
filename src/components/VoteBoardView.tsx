@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { RESULT_TWO_COL_FROM, TILE_GAP_RATIO, fitBoardResults, fitTiles } from '../lib/board-fit';
-import { getOptions, getPollDecision, getPollTotal } from '../lib/poll-utils';
+import { getPollVerdict, getThreshold } from '../lib/poll-decision';
+import { getOptions, getPollTotal } from '../lib/poll-utils';
 import PollDecisionBadge from './PollDecisionBadge';
 import type { BoardView } from '../lib/board-view';
 import type { BoardLamp, Poll } from '../types';
@@ -32,6 +33,9 @@ export default function VoteBoardView({
 }: VoteBoardViewProps) {
   const published = !standby && view.phase === 'closed' && view.poll?.showResults === true;
   const notice = standby || published ? null : boardNotice(loading, error, view);
+  // 참석 인원 기준 투표는 '과반 M표'를 같이 보여 준다. 진행 중 분모는 이번 투표에 들어간 번호 수다.
+  const threshold =
+    !standby && view.poll ? getThreshold(view.poll, view.phase === 'live' ? view.total : undefined) : null;
 
   if (layout === 'panel') {
     return (
@@ -39,7 +43,14 @@ export default function VoteBoardView({
         <div className="flex items-start justify-between gap-3 mb-4">
           <div>
             <h3 className="font-bold text-gray-800">번호 현황판</h3>
-            <p className="text-sm text-gray-500 mt-1">{standby ? '다음 투표 준비 중' : view.caption}</p>
+            <p className="text-sm text-gray-500 mt-1">
+              {standby ? '다음 투표 준비 중' : view.caption}
+              {threshold && (
+                <span className="ml-2 font-semibold text-primary">
+                  참석 {threshold.attendees}명 · {threshold.label} {threshold.required}표
+                </span>
+              )}
+            </p>
           </div>
           {headerExtra}
         </div>
@@ -87,6 +98,13 @@ export default function VoteBoardView({
               <span className="font-semibold">{view.voted}</span>
               <span className="text-white/70"> / 전체 </span>
               <span className="font-semibold">{view.total}</span>
+              {threshold && (
+                <>
+                  <span className="text-white/70"> · {threshold.label} </span>
+                  <span className="font-semibold text-accent">{threshold.required}</span>
+                  <span className="text-white/70">표</span>
+                </>
+              )}
             </p>
           )}
           {headerExtra}
@@ -249,9 +267,7 @@ function BoardResult({ poll, large = false }: { poll: Poll; large?: boolean }) {
 }
 
 function showsLargeDecision(poll: Poll): boolean {
-  if (poll.type !== 'yesno' || (!poll.quorumTarget && poll.passRatio == null)) return false;
-  const decision = getPollDecision(poll).decision;
-  return decision === 'quorum-not-met' || decision === 'passed' || decision === 'rejected';
+  return getPollVerdict(poll).kind !== 'none';
 }
 
 function FitBoardResult({ poll }: { poll: Poll }) {
@@ -317,31 +333,16 @@ function FitBoardResult({ poll }: { poll: Poll }) {
 }
 
 function LargeDecision({ poll, fontPx }: { poll: Poll; fontPx: number }) {
-  const result = getPollDecision(poll);
-  const long = result.decision === 'quorum-not-met';
-  const size = long ? Math.round(fontPx * 0.85) : fontPx;
-  if (result.decision === 'quorum-not-met') {
-    return (
-      <p className="shrink-0 text-center font-bold text-yellow-700" style={{ fontSize: size, lineHeight: 1.15 }}>
-        정족수 미달
-      </p>
-    );
-  }
-  if (result.decision === 'passed') {
-    return (
-      <p className="shrink-0 text-center font-bold text-primary" style={{ fontSize: size, lineHeight: 1.15 }}>
-        가결
-      </p>
-    );
-  }
-  if (result.decision === 'rejected') {
-    return (
-      <p className="shrink-0 text-center font-bold text-red-600" style={{ fontSize: size, lineHeight: 1.15 }}>
-        부결
-      </p>
-    );
-  }
-  return null;
+  const verdict = getPollVerdict(poll);
+  if (verdict.kind === 'none') return null;
+  const long = verdict.headline.length > 6;
+  const size = long ? Math.round(fontPx * 0.8) : fontPx;
+  const color = verdict.tone === 'pass' ? 'text-primary' : verdict.tone === 'fail' ? 'text-red-600' : 'text-accent';
+  return (
+    <p className={`shrink-0 truncate text-center font-bold ${color}`} style={{ fontSize: size, lineHeight: 1.15 }}>
+      {verdict.headline}
+    </p>
+  );
 }
 
 function barColor(poll: Poll, option: string): string {

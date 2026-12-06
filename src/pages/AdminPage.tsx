@@ -30,7 +30,7 @@ import CreatePollForm from '../components/CreatePollForm';
 import PollParticipationPanel from '../components/PollParticipationPanel';
 import VoteBoard from '../components/VoteBoard';
 import VoterRosterPanel from '../components/VoterRosterPanel';
-import { finalizePoll, startPollWithParticipation, togglePollResults } from '../lib/vote-service';
+import { createRunoffPoll, finalizePoll, startPollWithParticipation, togglePollResults } from '../lib/vote-service';
 import { useMeetingCheckins } from '../hooks/useMeetingCheckins';
 import { useBoardLamps } from '../hooks/useBoardLamps';
 import AdminHeadcountBadge from '../components/AdminHeadcountBadge';
@@ -247,6 +247,14 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
   const activePoll = polls.find((p) => p.status === 'active');
   const waitingPolls = polls.filter((p) => p.status === 'waiting');
   const closedPolls = polls.filter((p) => p.status === 'closed');
+  // 진행 중 참석 인원: 이번 투표에 들어간 번호(제외한 번호는 빠짐). 이미 구독 중인 현황판 번호로 센다.
+  const liveAttendees = activePoll
+    ? boardLamps.lamps.filter((lamp) => lamp.pollId === activePoll.id).length
+    : 0;
+  const runoffSources = new Set(polls.map((p) => p.runoffOf).filter(Boolean));
+  const createRunoff = async (poll: Poll, candidates: string[]) => {
+    await createRunoffPoll(poll, candidates);
+  };
 
   const activatePoll = (poll: Poll) => {
     if (activePoll && activePoll.id !== poll.id) {
@@ -344,6 +352,7 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
               onClose={closePoll}
               onDelete={deletePoll}
               onToggleResults={toggleResults}
+              liveCount={liveAttendees}
             />
             <div className="mt-3">
               <PollParticipationPanel poll={activePoll} boardLamps={boardLamps} checkins={checkins} />
@@ -391,6 +400,8 @@ function AdminDashboard({ onLogout }: { onLogout: () => void }) {
                   onToggle={() => toggleExpanded(poll.id)}
                   onDelete={deletePoll}
                   onToggleResults={toggleResults}
+                  runoffCreated={runoffSources.has(poll.id)}
+                  onCreateRunoff={createRunoff}
                 />
               ))}
             </div>

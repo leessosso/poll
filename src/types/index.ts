@@ -2,6 +2,10 @@ export type PollType = 'yesno' | 'choice';
 export type PollStatus = 'waiting' | 'active' | 'closed';
 export type EligibilityMode = 'open' | 'roster' | 'attendance';
 export type VoteChoice = '찬성' | '반대' | '기권' | string;
+/** 선택 투표 당선 기준: 최다 득표 / 과반 필요 */
+export type WinRule = 'plurality' | 'majority';
+/** 과반 분모: 참석 인원(기권·미투표 포함) / 기권 제외 */
+export type MajorityBase = 'attendees' | 'excludeAbstain';
 export type ParticipationStatus = 'pending' | 'completed';
 export type AttendanceSessionStatus = 'active' | 'revoked';
 
@@ -39,6 +43,14 @@ export interface Poll {
   quorumTarget?: number;
   /** 가결 기준: 찬성 / (찬성 + 반대) 비율. 0~1. 미설정 시 과반(0.5) 기준 */
   passRatio?: number;
+  /** 선택 투표 당선 기준. 없으면 판정을 표시하지 않는다(예전 투표). */
+  winRule?: WinRule;
+  /** 과반 분모. 없으면 'excludeAbstain'(예전 동작). 새 투표 기본값은 'attendees'. */
+  majorityBase?: MajorityBase;
+  /** 마감 때 굳힌 참석 인원(투표한 사람 + 미투표로 기권 처리된 사람). */
+  attendeeCount?: number;
+  /** 결선 투표면 원래 투표 id */
+  runoffOf?: string;
 }
 
 export interface Voter {
